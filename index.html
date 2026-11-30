@@ -157,49 +157,173 @@ for(i=0;i<3200;i++){
   });
 }
 
-/* ---------- 交互系统 ---------- */
+/* ---------- 交互系统 v2（分阶段爆炸 + 并发特效池） ---------- */
 var INTERACT = {
-  waves: [],        // 爆炸冲击波 {x,y,z, t0, life, radius}
-  ripples: [],      // 涟漪 {x,y,z, t0}
-  floatTexts: [],   // 飘字 {text, x, y, t0, color}
-  wind: { vx:0, vy:0, decay:0 },  // 当前风场
-  mouse3d: { x:0, y:0, z:0, active:false }, // 鼠标在3D空间的投影
-  shake: 0          // 屏幕震动强度
+  waves: [],             // 冲击波叠环 [{x,y,z,t0,life,power,ringDelay}]
+  shards: [],            // 金属碎片 [{x,y,z,vx,vy,vz,ang,angV,col,sz,life,max,bounce}]
+  embers3d: [],          // 火球尾迹 [{x,y,z,vx,vy,vz,col,sz,life,max,trail}]
+  smoke3d: [],           // 烟雾团 [{x,y,z,vx,vy,vz,sz,life,max,phase}]
+  trails: [],            // 火球拖尾 [{x,y,z,prevX,prevY,prevZ,col,sz,life,max}]
+  floatTexts: [],        // 飘字
+  wind: { vx:0, vy:0 },
+  mouse3d: { x:0, y:0, z:0, active:false },
+  shake: 0,
+  maxConcurrency: 8      // 最大并发爆炸数（防止卡顿）
 };
 
 function screenToWorld(sx, sy){
-  // 把屏幕点反投影到树中心平面(z=0)的3D坐标
   var nx = (sx - cx) / pxUnit / view.zoom;
   var ny = -(sy - cy) / pxUnit / view.zoom;
   var ang = -view.rotY, tl = -view.tilt;
   var ca = Math.cos(ang), sa = Math.sin(ang);
   var cb = Math.cos(tl), sb = Math.sin(tl);
-  // 反向旋转到世界坐标（z=0平面）
+  var z2 = ny*sb;
   var x1 = nx, z1 = 0;
   var y2 = ny*cb - z1*sb;
-  var z2 = ny*sb + z1*cb;
   var wx = x1*ca + z2*sa;
   var wz = -x1*sa + z2*ca;
   return { x: wx, y: y2, z: wz };
 }
 
-function spawnExplosion(wx, wy, wz, power){
-  INTERACT.waves.push({ x:wx, y:wy, z:wz, t0:T, life:1.4, radius:0, power:power||1 });
-  // 冲击波视觉环
-  var p = project(wx, wy, wz);
-  INTERACT.shake = Math.min(INTERACT.shake + 0.12 * (power||1), 0.5);
+/* ---------- 分阶段爆炸核心 ---------- */
+// tree 粒子在爆炸时会被打上 stage 标记
+// stage: 'normal'(0) | 'explode'(1) | 'disperse'(2) | 'gravity'(3) | 'reassemble'(4)
+// 每个阶段用不同的力和阻尼
+
+function spawnExplosion(wx, wy, wz, power, opts){
+  power = power || 1;
+  opts = opts || {};
+
+  // 并发限制：如果当前冲击波太多，丢弃本次
+  if(INTERACT.waves.length >= INTERACT.maxConcurrency && !opts.force) return;
+
+  var nowT = T;
+
+  // === 1. 3 层叠环冲击波（内/主/外环，依次延迟出现）===
+  INTERACT.waves.push({ x:wx, y:wy, z:wz, t0:nowT - 0.02, life:1.6, power:power, ring:'inner', speed:5.5, hue:200 });
+  INTERACT.waves.push({ x:wx, y:wy, z:wz, t0:nowT,        life:1.8, power:power*0.95, ring:'main',  speed:4.8, hue:205 });
+  INTERACT.waves.push({ x:wx, y:wy, z:wz, t0:nowT + 0.04, life:2.0, power:power*0.85, ring:'outer', speed:4.0, hue:215 });
+
+  // === 2. 给附近的树粒子注入初速度并打上 explode 标记 ===
+  var R_EXPLODE = 1.8 * power;
+  for(var j=0; j<tree.length; j++){
+    var p = tree[j];
+    if(!p.born) continue;
+    var dx = p.x-wx, dy = p.y-wy, dz = p.z-wz;
+    var d2 = dx*dx+dy*dy+dz*dz;
+    if(d2 < R_EXPLODE*R_EXPLODE){
+      var dd = Math.sqrt(d2);
+      // 球面均匀方向（加入少量随机扰动）
+      var jitter = 0.18;
+      var dirX, dirY, dirZ;
+      if(dd < 0.01){
+        dirX = Math.random()-0.5; dirY = Math.random()-0.5; dirZ = Math.random()-0.5;
+        var nrm = Math.sqrt(dirX*dirX+dirY*dirY+dirZ*dirZ) || 1;
+        dirX/=nrm; dirY/=nrm; dirZ/=nrm;
+      } else {
+        dirX = dx/dd + (Math.random()-0.5)*jitter;
+        dirY = dy/dd + (Math.random()-0.5)*jitter;
+        dirZ = dz/dd + (Math.random()-0.5)*jitter;
+        var nrm2 = Math.sqrt(dirX*dirX+dirY*dirY+dirZ*dirZ) || 1;
+        dirX/=nrm2; dirY/=nrm2; dirZ/=nrm2;
+      }
+      // 离爆炸点越近，初速度越大（二次衰减）
+      var falloff = Math.pow(1 - dd/R_EXPLODE, 1.5);
+      var speed = (4.5 + Math.random()*2.0) * power * falloff;
+      p.vx += dirX * speed;
+      p.vy += dirY * speed;
+      p.vz += dirZ * speed;
+      // 打标记：进入 explode 阶段
+      p._expT = nowT + Math.random()*0.05;  // 爆炸起始时刻
+      p._expPower = power;
+      p._exploded = true;
+      p._stage = 'disperse';
+    }
+  }
+
+  // === 3. 金属碎片 shards（带旋转 + 重力 + 反弹）===
+  var N_SHARDS = Math.floor((80 + Math.random()*70) * power);
+  var shardPalette = [
+    '100,170,255','130,200,255','80,140,220','170,220,255','210,230,255','255,230,170'
+  ];
+  for(var i=0;i<N_SHARDS;i++){
+    var tp = Math.random()*Math.PI*2, ph2 = Math.acos(2*Math.random()-1);
+    var sp = (2.0 + Math.random()*3.0) * power;
+    INTERACT.shards.push({
+      x: wx + (Math.random()-0.5)*0.08,
+      y: wy + (Math.random()-0.5)*0.08,
+      z: wz + (Math.random()-0.5)*0.08,
+      vx: Math.sin(ph2)*Math.cos(tp)*sp,
+      vy: Math.cos(ph2)*sp*0.85 + Math.random()*0.5,  // 稍微向上偏
+      vz: Math.sin(ph2)*Math.sin(tp)*sp,
+      ang: Math.random()*6.283,
+      angV: (Math.random()-0.5)*12,
+      angV2: (Math.random()-0.5)*8,
+      col: shardPalette[Math.floor(Math.random()*shardPalette.length)],
+      sz: 0.018 + Math.random()*0.018,
+      life: 0,
+      max: 1.6 + Math.random()*1.4,
+      gravity: 2.8 + Math.random()*1.2,
+      bounce: 0.25 + Math.random()*0.25,
+      shape: Math.random() < 0.5 ? 'tri' : 'quad',
+      sizeVar: 0.7 + Math.random()*0.6,
+      trailAge: 0,
+      trailLife: 0
+    });
+  }
+
+  // === 4. 火球 embers（带尾迹）===
+  var N_EMBERS = Math.floor((22 + Math.random()*14) * power);
+  for(var i=0;i<N_EMBERS;i++){
+    var tp = Math.random()*Math.PI*2, ph2 = Math.acos(2*Math.random()-1);
+    var sp = (1.5 + Math.random()*2.0) * power;
+    INTERACT.embers3d.push({
+      x: wx, y: wy, z: wz,
+      vx: Math.sin(ph2)*Math.cos(tp)*sp,
+      vy: Math.cos(ph2)*sp - 0.5,  // 火球倾向向上
+      vz: Math.sin(ph2)*Math.sin(tp)*sp,
+      col: Math.random() < 0.5 ? '255,180,120' : '255,230,180',
+      sz: 0.020 + Math.random()*0.018,
+      life: 0,
+      max: 0.9 + Math.random()*0.7,
+      grav: -0.6,  // 轻微向上飘
+      trail: []    // 尾迹点环形缓冲
+    });
+  }
+
+  // === 5. 烟雾团 smoke ===
+  var N_SMOKE = Math.floor((18 + Math.random()*12) * power);
+  for(var i=0;i<N_SMOKE;i++){
+    var tp = Math.random()*Math.PI*2, ph2 = Math.acos(2*Math.random()-1);
+    var sp = (0.6 + Math.random()*1.2) * power;
+    INTERACT.smoke3d.push({
+      x: wx + Math.sin(ph2)*Math.cos(tp)*0.1,
+      y: wy + 0.05 + Math.random()*0.1,
+      z: wz + Math.sin(ph2)*Math.sin(tp)*0.1,
+      vx: Math.sin(ph2)*Math.cos(tp)*sp*0.4,
+      vy: 0.5 + Math.random()*0.6,  // 向上扩散
+      vz: Math.sin(ph2)*Math.sin(tp)*sp*0.4,
+      sz: 0.12 + Math.random()*0.12,
+      grow: 0.05 + Math.random()*0.05,
+      life: 0,
+      max: 2.2 + Math.random()*1.2,
+      phase: Math.random()*6.283,
+      drift: Math.random()*0.8+0.2
+    });
+  }
+
+  // === 6. 爆炸闪光（屏幕上用一次大 shake + 一段高 flash）===
+  INTERACT.shake = Math.min(INTERACT.shake + 0.18 * power, 0.65);
+  INTERACT.flash = (INTERACT.flash || 0) + 0.6 * power;
+  INTERACT.flashT = nowT;
 }
 
+/* ---------- 点击触发入口 ---------- */
 function clickBurst(sx, sy){
-  // 点击空白处 — 烟花
-  var c0 = Math.floor(Math.random()*ORN.length), n = 60;
-  var wx, wy, wz;
-  // 尝试投射到树附近，否则用屏幕位置
   var ray = screenToWorld(sx, sy);
-  // 抬到树顶端以上随机高度
-  wy = TOP_Y + 0.3 + Math.random()*1.0;
-  wx = ray.x * 0.6;
-  wz = ray.z * 0.6;
+  var c0 = Math.floor(Math.random()*ORN.length), n = 60;
+  var wy = TOP_Y + 0.3 + Math.random()*1.0;
+  var wx = ray.x * 0.6, wz = ray.z * 0.6;
   for(var j=0;j<n;j++){
     var tp = Math.random()*Math.PI*2, ph2 = Math.acos(2*Math.random()-1), sp = 0.4+Math.random()*0.6;
     fw.push({
@@ -210,31 +334,100 @@ function clickBurst(sx, sy){
       sz:0.012+Math.random()*0.012
     });
   }
-  // 文字浮层（随机一条祝福）
   var blessings = ['Merry Christmas','温紫薇 圣诞快乐','愿冬天温柔待你','愿星光常伴','Merry Xmas 2026'];
   var txt = blessings[Math.floor(Math.random()*blessings.length)];
   INTERACT.floatTexts.push({ text:txt, sx:sx, sy:sy, t0:T, life:2.2, color:Math.random()<0.5?'ice':'gold' });
 }
 
-/* ---------- 粒子物理更新 ---------- */
+/* ---------- 终极爆：整个树先散再聚 ---------- */
+function ultimateBang(){
+  // 先对整个树做一次超强力爆炸
+  var j;
+  for(j=0; j<tree.length; j++){
+    var p = tree[j];
+    if(!p.born) continue;
+    var tp = Math.random()*Math.PI*2, ph2 = Math.acos(2*Math.random()-1);
+    var sp = 6 + Math.random()*4;
+    p.vx = Math.sin(ph2)*Math.cos(tp)*sp;
+    p.vy = Math.cos(ph2)*sp + 2 + Math.random()*2;
+    p.vz = Math.sin(ph2)*Math.sin(tp)*sp;
+    p._exploded = true;
+    p._stage = 'disperse';
+    p._expT = T;
+    p._expPower = 1.8;
+  }
+  // 3 次连锁爆炸
+  spawnExplosion(0, TOP_Y*0.65, 0, 1.8, {force:true});
+  setTimeout(function(){ spawnExplosion(0, BASE_Y+0.2, 0, 1.4, {force:true}); }, 280);
+  setTimeout(function(){ spawnExplosion(0, (TOP_Y+BASE_Y)/2, 0, 1.6, {force:true}); }, 560);
+  INTERACT.flash = 1.4; INTERACT.flashT = T;
+}
+
+/* ---------- 物理更新：tree 粒子分阶段 ---------- */
 function updateTreePhysics(dt){
-  var damp = Math.pow(0.86, dt*60);       // 阻尼
-  var stiffness = 0.08;                   // 回聚弹簧系数
-  var windFx = INTERACT.wind.vx;
-  var windFy = INTERACT.wind.vy;
+  var damp0 = Math.pow(0.86, dt*60);
+  var dampDisperse = Math.pow(0.96, dt*60);  // 扩散阶段阻尼低（滑行更远）
+  var dampReassemble = Math.pow(0.82, dt*60);  // 回聚阻尼高（快速收敛）
+  var stiffnessNormal = 0.08;
+  var stiffnessReassemble = 0.22;
+  var windFx = INTERACT.wind.vx, windFy = INTERACT.wind.vy;
   INTERACT.wind.vx *= Math.pow(0.92, dt*60);
   INTERACT.wind.vy *= Math.pow(0.92, dt*60);
 
-  // 屏幕震动
-  if(INTERACT.shake > 0.002){
-    INTERACT.shake *= Math.pow(0.88, dt*60);
+  if(INTERACT.shake > 0.002) INTERACT.shake *= Math.pow(0.88, dt*60);
+  if(INTERACT.flash && T - INTERACT.flashT > 0.15) INTERACT.flash *= Math.pow(0.9, dt*60);
+  if(INTERACT.flash < 0.01) INTERACT.flash = 0;
+
+  // 连锁爆炸：当主波到达某粒子附近且它还没爆过时，延迟 0.35s 触发小爆
+  for(var w=0; w<INTERACT.waves.length; w++){
+    var wave = INTERACT.waves[w];
+    var age = T - wave.t0;
+    var waveR = age * wave.speed;
+    if(waveR < 0.1 || waveR > 7) continue;
+    // 每波找最靠近当前波前的已 born 且还没标记过的粒子
+    var near = null, bestD2 = 0.4*0.4;
+    for(var k=0; k<tree.length; k++){
+      var pp = tree[k];
+      if(!pp.born || pp._chainHit) continue;
+      var ddx = pp.x-wave.x, ddy = pp.y-wave.y, ddz = pp.z-wave.z;
+      var ddd2 = ddx*ddx+ddy*ddy+ddz*ddz;
+      if(ddd2 < bestD2){ bestD2 = ddd2; near = pp; }
+    }
+    if(near){
+      near._chainHit = true;
+      (function(nx, ny, nz){
+        setTimeout(function(){
+          spawnExplosion(nx, ny, nz, 0.45, {force:true});
+        }, 250 + Math.random()*200);
+      })(near.x, near.y, near.z);
+    }
   }
 
   for(var j=0; j<tree.length; j++){
     var p = tree[j];
     if(!p.born) continue;
 
-    // 鼠标排斥（涟漪源）
+    // === 阶段判定 ===
+    var elapsed = p._exploded ? (T - p._expT) : 0;
+    var forceGravity = false;
+    var reassemble = false;
+    var curDamp = damp0;
+    var curStiff = stiffnessNormal;
+
+    if(p._exploded){
+      curDamp = dampDisperse;
+      // 扩散 0~0.7s：只有惯性 + 微弱重力
+      if(elapsed > 0.55 && elapsed < 1.6){
+        forceGravity = true;
+        curDamp = dampDisperse * 0.95;
+      } else if(elapsed >= 1.6){
+        reassemble = true;
+        curDamp = dampReassemble;
+        curStiff = stiffnessReassemble;
+      }
+    }
+
+    // === 鼠标排斥 ===
     if(INTERACT.mouse3d.active){
       var dxm = p.x - INTERACT.mouse3d.x;
       var dym = p.y - INTERACT.mouse3d.y;
@@ -242,73 +435,146 @@ function updateTreePhysics(dt){
       var distm2 = dxm*dxm + dym*dym + dzm*dzm;
       if(distm2 < 1.3 && distm2 > 0.0001){
         var distm = Math.sqrt(distm2);
-        var f = (1 - distm/1.3) * 0.22;
+        var f = (1 - distm/1.3) * (p._exploded ? 0.14 : 0.22);
         p.vx += (dxm/distm)*f;
         p.vy += (dym/distm)*f;
         p.vz += (dzm/distm)*f;
       }
     }
 
-    // 冲击波
+    // === 冲击波施力 ===
     for(var w=0; w<INTERACT.waves.length; w++){
       var wave = INTERACT.waves[w];
-      var age = T - wave.t0;
-      var waveR = age * 5.0; // 波速
-      if(waveR < 8){
-        var dwx = p.x-wave.x, dwy = p.y-wave.y, dwz = p.z-wave.z;
-        var dw2 = dwx*dwx+dwy*dwy+dwz*dwz;
-        var dw = Math.sqrt(dw2);
-        var band = 0.35;
-        if(Math.abs(dw - waveR) < band){
-          var falloff = 1 - Math.abs(dw-waveR)/band;
-          var force = falloff * 0.55 * wave.power;
-          if(dw > 0.001){
-            p.vx += (dwx/dw)*force;
-            p.vy += (dwy/dw)*force;
-            p.vz += (dwz/dw)*force;
-          } else {
-            p.vx += (Math.random()-0.5)*force;
-            p.vy += (Math.random()-0.5)*force;
-            p.vz += (Math.random()-0.5)*force;
-          }
+      var ageW = T - wave.t0;
+      if(ageW < 0) continue;
+      var waveR = ageW * wave.speed;
+      if(waveR > 8) continue;
+      var dwx = p.x-wave.x, dwy = p.y-wave.y, dwz = p.z-wave.z;
+      var dw2 = dwx*dwx+dwy*dwy+dwz*dwz;
+      var dw = Math.sqrt(dw2);
+      if(Math.abs(dw - waveR) < 0.45){
+        var falloff = 1 - Math.abs(dw-waveR)/0.45;
+        var speedBand = 0.03 * wave.power;
+        if(dw > 0.001){
+          p.vx += (dwx/dw)*falloff * speedBand * 60 * dt;
+          p.vy += (dwy/dw)*falloff * speedBand * 60 * dt;
+          p.vz += (dwz/dw)*falloff * speedBand * 60 * dt;
         }
       }
     }
 
-    // 风力
+    // === 风力 ===
     p.vx += windFx * 0.012;
     p.vy += windFy * 0.008;
 
-    // 回聚弹簧力
+    // === 重力（仅在爆炸扩散期作用）===
+    if(forceGravity){
+      p.vy -= 1.8 * dt * 60 * 0.016;
+    }
+
+    // === 回聚弹簧 ===
     var hx = p.ox - p.x, hy = p.oy - p.y, hz = p.oz - p.z;
-    p.vx += hx * stiffness * dt*60 * 0.016;
-    p.vy += hy * stiffness * dt*60 * 0.016;
-    p.vz += hz * stiffness * dt*60 * 0.016;
+    var stiffMul = curStiff * dt * 60 * 0.016;
+    p.vx += hx * stiffMul;
+    p.vy += hy * stiffMul;
+    p.vz += hz * stiffMul;
 
-    // 阻尼
-    p.vx *= damp; p.vy *= damp; p.vz *= damp;
+    // === 阻尼 ===
+    p.vx *= curDamp; p.vy *= curDamp; p.vz *= curDamp;
 
-    // 更新位置
-    p.x += p.vx * dt*60 * 0.016;
-    p.y += p.vy * dt*60 * 0.016;
-    p.z += p.vz * dt*60 * 0.016;
-  }
+    // === 位置 ===
+    p.x += p.vx * dt * 60 * 0.016;
+    p.y += p.vy * dt * 60 * 0.016;
+    p.z += p.vz * dt * 60 * 0.016;
 
-  // 清理过期冲击波
-  for(var w=INTERACT.waves.length-1; w>=0; w--){
-    if(T - INTERACT.waves[w].t0 > INTERACT.waves[w].life){
-      INTERACT.waves.splice(w,1);
+    // === 回到位置附近时清除 exploded 标记 ===
+    if(p._exploded && reassemble){
+      var hdx = p.ox - p.x, hdy = p.oy - p.y, hdz = p.oz - p.z;
+      if(hdx*hdx+hdy*hdy+hdz*hdz < 0.08*0.08){
+        p._exploded = false;
+      }
     }
   }
-  // 清理过期飘字
-  for(var f=INTERACT.floatTexts.length-1; f>=0; f--){
-    if(T - INTERACT.floatTexts[f].t0 > INTERACT.floatTexts[f].life){
-      INTERACT.floatTexts.splice(f,1);
+
+  // === 清理过期特效 ===
+  var w, f;
+  for(w=INTERACT.waves.length-1; w>=0; w--)
+    if(T - INTERACT.waves[w].t0 > INTERACT.waves[w].life) INTERACT.waves.splice(w,1);
+  for(f=INTERACT.floatTexts.length-1; f>=0; f--)
+    if(T - INTERACT.floatTexts[f].t0 > INTERACT.floatTexts[f].life) INTERACT.floatTexts.splice(f,1);
+}
+
+/* ---------- 金属碎片物理更新 ---------- */
+function updateShards(dt){
+  var g = 2.8;
+  for(var j=INTERACT.shards.length-1; j>=0; j--){
+    var s = INTERACT.shards[j];
+    s.life += dt;
+    if(s.life > s.max){ INTERACT.shards.splice(j,1); continue; }
+    // 重力
+    s.vy -= g * dt;
+    // 空气阻力
+    var drag = Math.pow(0.92, dt*60);
+    s.vx *= drag; s.vy *= drag; s.vz *= drag;
+    // 风影响
+    s.vx += INTERACT.wind.vx * 0.008;
+    s.vy += INTERACT.wind.vy * 0.006;
+    // 更新
+    s.x += s.vx * dt * 60 * 0.016;
+    s.y += s.vy * dt * 60 * 0.016;
+    s.z += s.vz * dt * 60 * 0.016;
+    // 旋转
+    s.ang += s.angV * dt;
+    s.angV *= Math.pow(0.94, dt*60);
+    s.trailAge += dt;
+    // 地面反弹
+    if(s.y < BASE_Y - 0.08){
+      s.y = BASE_Y - 0.08;
+      s.vy = -s.vy * s.bounce;
+      s.vx *= 0.72; s.vz *= 0.72;
+      s.angV *= 0.7;
     }
   }
 }
 
-/* ---------- 冲击波/涟漪/飘字渲染 ---------- */
+/* ---------- 火球物理 + 尾迹生成 ---------- */
+function updateEmbers3D(dt){
+  for(var j=INTERACT.embers3d.length-1; j>=0; j--){
+    var e = INTERACT.embers3d[j];
+    e.life += dt;
+    if(e.life > e.max){ INTERACT.embers3d.splice(j,1); continue; }
+    e.vy -= 0.4 * dt*60*0.016;
+    e.vx *= Math.pow(0.98, dt*60);
+    e.vz *= Math.pow(0.98, dt*60);
+    e.x += e.vx * dt*60*0.016;
+    e.y += e.vy * dt*60*0.016;
+    e.z += e.vz * dt*60*0.016;
+    // 记录尾迹
+    if(e.trail === undefined) e.trail = [];
+    e.trail.push({ x:e.x, y:e.y, z:e.z, sz:e.sz });
+    if(e.trail.length > 14) e.trail.shift();
+  }
+}
+
+/* ---------- 烟雾更新 ---------- */
+function updateSmoke3D(dt){
+  for(var j=INTERACT.smoke3d.length-1; j>=0; j--){
+    var s = INTERACT.smoke3d[j];
+    s.life += dt;
+    if(s.life > s.max){ INTERACT.smoke3d.splice(j,1); continue; }
+    s.vy += 0.02 * dt*60;      // 继续向上飘
+    s.vy *= Math.pow(0.985, dt*60);
+    s.vx += INTERACT.wind.vx * 0.006;
+    s.vz += INTERACT.wind.vy * 0.004;
+    s.x += s.vx * dt*60*0.016;
+    s.y += s.vy * dt*60*0.016;
+    s.z += s.vz * dt*60*0.016;
+    s.sz += s.grow * dt*60*0.016;
+    s.phase += dt * 2;
+  }
+}
+
+/* ---------- 冲击波叠环渲染 ---------- */
 function drawShockwaves(){
   if(INTERACT.waves.length === 0) return;
   ctx.globalCompositeOperation = 'lighter';
@@ -317,24 +583,155 @@ function drawShockwaves(){
     var age = T - wave.t0;
     if(age < 0 || age > wave.life) continue;
     var prog = age / wave.life;
-    var radius = age * 5.0;
     var fade = 1 - prog;
+    var radius = age * wave.speed;
     var q = project(wave.x, wave.y, wave.z);
     if(q.d < 1.2) continue;
     var rpx = radius * q.k;
-    ctx.lineWidth = Math.max(1.5, rpx * 0.06);
-    var hue = 200 + prog*40;
-    ctx.strokeStyle = 'hsla(' + hue + ', 90%, 72%, ' + (0.7*fade) + ')';
-    ctx.beginPath();
-    ctx.arc(q.x, q.y, rpx, 0, 6.283);
-    ctx.stroke();
+    var hue = wave.hue !== undefined ? wave.hue : 200 + prog*40;
+
+    // 中心白亮内核
+    ctx.lineWidth = Math.max(1.2, rpx * 0.025);
+    ctx.strokeStyle = 'hsla(' + hue + ', 100%, 92%, ' + (0.85*fade) + ')';
+    ctx.beginPath(); ctx.arc(q.x, q.y, rpx, 0, 6.283); ctx.stroke();
+    // 主环
+    ctx.lineWidth = Math.max(2.5, rpx * 0.07);
+    ctx.strokeStyle = 'hsla(' + hue + ', 95%, 72%, ' + (0.55*fade) + ')';
+    ctx.beginPath(); ctx.arc(q.x, q.y, rpx, 0, 6.283); ctx.stroke();
     // 外环辉光
-    ctx.lineWidth = Math.max(3, rpx * 0.18);
-    ctx.strokeStyle = 'hsla(' + hue + ', 90%, 72%, ' + (0.18*fade) + ')';
-    ctx.beginPath();
-    ctx.arc(q.x, q.y, rpx, 0, 6.283);
-    ctx.stroke();
+    ctx.lineWidth = Math.max(5, rpx * 0.20);
+    ctx.strokeStyle = 'hsla(' + hue + ', 90%, 62%, ' + (0.15*fade) + ')';
+    ctx.beginPath(); ctx.arc(q.x, q.y, rpx, 0, 6.283); ctx.stroke();
+    // 最外层柔光
+    ctx.lineWidth = Math.max(10, rpx * 0.5);
+    ctx.strokeStyle = 'hsla(' + hue + ', 80%, 50%, ' + (0.045*fade) + ')';
+    ctx.beginPath(); ctx.arc(q.x, q.y, rpx, 0, 6.283); ctx.stroke();
   }
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+/* ---------- 金属碎片渲染（3D 投影 + 旋转） ---------- */
+function drawShards(){
+  if(INTERACT.shards.length === 0) return;
+  ctx.globalCompositeOperation = 'lighter';
+  for(var j=0; j<INTERACT.shards.length; j++){
+    var s = INTERACT.shards[j];
+    var q = project(s.x, s.y, s.z);
+    if(q.d < 1.1) continue;
+    var prog = s.life / s.max;
+    var fade = Math.pow(1 - prog, 0.6);
+    if(fade < 0.02) continue;
+    var size = s.sz * q.k * s.sizeVar;
+    var angProj = Math.cos(view.tilt) * s.ang + Math.sin(view.tilt) * s.angV2 * 0.5;
+    ctx.save();
+    ctx.translate(q.x, q.y);
+    ctx.rotate(angProj);
+    ctx.globalAlpha = fade * 0.95;
+    if(s.shape === 'tri'){
+      // 三角形
+      ctx.beginPath();
+      ctx.moveTo(0, -size);
+      ctx.lineTo(size*0.866, size*0.5);
+      ctx.lineTo(-size*0.866, size*0.5);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(' + s.col + ',' + fade*0.7 + ')';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,' + (fade*0.9) + ')';
+      ctx.lineWidth = Math.max(0.5, size*0.08);
+      ctx.stroke();
+    } else {
+      // 四边形（菱形）
+      ctx.beginPath();
+      ctx.moveTo(0, -size);
+      ctx.lineTo(size*0.7, 0);
+      ctx.lineTo(0, size);
+      ctx.lineTo(-size*0.7, 0);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(' + s.col + ',' + fade*0.75 + ')';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,' + (fade*0.95) + ')';
+      ctx.lineWidth = Math.max(0.5, size*0.08);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+/* ---------- 火球 + 尾迹渲染 ---------- */
+function drawEmbers3D(){
+  if(INTERACT.embers3d.length === 0) return;
+  ctx.globalCompositeOperation = 'lighter';
+  for(var j=0; j<INTERACT.embers3d.length; j++){
+    var e = INTERACT.embers3d[j];
+    var prog = e.life / e.max;
+    var fade = Math.pow(1 - prog, 0.5);
+    // 尾迹（先画）
+    if(e.trail){
+      for(var t=0; t<e.trail.length; t++){
+        var tp2 = e.trail[t];
+        var ageT = (e.trail.length - t) / e.trail.length;
+        var q2 = project(tp2.x, tp2.y, tp2.z);
+        if(q2.d < 1.1) continue;
+        var tsz = e.sz * q2.k * ageT * 1.2;
+        ctx.globalAlpha = fade * ageT * 0.55;
+        ctx.fillStyle = 'rgba(' + e.col + ',' + fade*ageT + ')';
+        ctx.beginPath(); ctx.arc(q2.x, q2.y, tsz, 0, 6.283); ctx.fill();
+      }
+    }
+    // 火球主体
+    var q = project(e.x, e.y, e.z);
+    if(q.d < 1.1) continue;
+    var size = e.sz * q.k;
+    // 外辉光
+    ctx.globalAlpha = fade * 0.35;
+    ctx.fillStyle = 'rgba(' + e.col + ',' + fade*0.5 + ')';
+    ctx.beginPath(); ctx.arc(q.x, q.y, size*1.8, 0, 6.283); ctx.fill();
+    // 内核
+    ctx.globalAlpha = fade;
+    ctx.fillStyle = 'rgba(' + e.col + ',' + fade + ')';
+    ctx.beginPath(); ctx.arc(q.x, q.y, size, 0, 6.283); ctx.fill();
+    ctx.globalAlpha = fade;
+    ctx.fillStyle = 'rgba(255,255,240,' + fade*0.9 + ')';
+    ctx.beginPath(); ctx.arc(q.x, q.y, size*0.4, 0, 6.283); ctx.fill();
+  }
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+/* ---------- 烟雾渲染 ---------- */
+function drawSmoke3D(){
+  if(INTERACT.smoke3d.length === 0) return;
+  ctx.globalCompositeOperation = 'source-over';  // 烟雾用 source-over 不会过曝
+  for(var j=0; j<INTERACT.smoke3d.length; j++){
+    var s = INTERACT.smoke3d[j];
+    var q = project(s.x, s.y, s.z);
+    if(q.d < 1.1) continue;
+    var prog = s.life / s.max;
+    var fade = prog < 0.15 ? prog/0.15 : Math.max(0, 1 - (prog-0.15)/0.6);
+    if(fade < 0.01) continue;
+    var size = s.sz * q.k;
+    // 多层径向渐变烟雾
+    var grd = ctx.createRadialGradient(q.x, q.y, 0, q.x, q.y, size);
+    grd.addColorStop(0, 'rgba(200,215,240,' + (fade*0.22) + ')');
+    grd.addColorStop(0.5, 'rgba(130,150,190,' + (fade*0.14) + ')');
+    grd.addColorStop(1, 'rgba(60,80,140,0)');
+    ctx.fillStyle = grd;
+    ctx.beginPath(); ctx.arc(q.x, q.y, size*(0.9 + 0.1*Math.sin(s.phase)), 0, 6.283); ctx.fill();
+  }
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+/* ---------- 爆炸闪光 ---------- */
+function drawFlash(){
+  if(!INTERACT.flash || INTERACT.flash < 0.01) return;
+  ctx.globalCompositeOperation = 'lighter';
+  var alpha = Math.min(INTERACT.flash, 0.6);
+  var g = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(W,H)*0.7);
+  g.addColorStop(0, 'rgba(120,170,255,' + alpha + ')');
+  g.addColorStop(0.4, 'rgba(80,140,220,' + (alpha*0.5) + ')');
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
   ctx.globalCompositeOperation = 'source-over';
 }
 
@@ -1202,6 +1599,9 @@ function frame(now){
 
   // 更新粒子物理（在反射之前，让倒影也反映物理效果）
   updateTreePhysics(dt);
+  updateShards(dt);
+  updateEmbers3D(dt);
+  updateSmoke3D(dt);
 
   drawReflection();
   drawTree();
@@ -1218,6 +1618,10 @@ function frame(now){
 
   // 互动效果层
   drawShockwaves();
+  drawSmoke3D();
+  drawShards();
+  drawEmbers3D();
+  drawFlash();
 
   ctx.drawImage(vigC, 0, 0, W, H);
   drawText();
@@ -1329,8 +1733,12 @@ window.addEventListener('keydown', function(e){
       restart();
       break;
     case 'e': case 'E':
-      // 全局爆炸
-      spawnExplosion(0, BASE_Y + TH*0.55, 0, 1.6);
+      // Ctrl/Cmd+E 终极爆，单独 E 普通爆
+      if(e.ctrlKey || e.metaKey || e.shiftKey){
+        ultimateBang();
+      } else {
+        spawnExplosion(0, BASE_Y + TH*0.55, 0, 1.6, {force:true});
+      }
       break;
     case 'b': case 'B':
       // 切换彩虹 / 蓝色
@@ -1362,10 +1770,18 @@ function resetTreePhysics(){
     p.x = p.ox; p.y = p.oy; p.z = p.oz;
     p.vx = p.vy = p.vz = 0;
     p.born = false;
+    p._exploded = false;
+    p._stage = null;
+    p._chainHit = false;
   }
   INTERACT.waves = [];
+  INTERACT.shards = [];
+  INTERACT.embers3d = [];
+  INTERACT.smoke3d = [];
   INTERACT.floatTexts = [];
   INTERACT.shake = 0;
+  INTERACT.flash = 0;
+  INTERACT.flashT = 0;
   INTERACT.wind.vx = INTERACT.wind.vy = 0;
 }
 
