@@ -6,18 +6,18 @@
 <title>星尘圣诞树 · 2026</title>
 <link rel="stylesheet" href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Serif+SC:wght@400;600;700;900&display=swap">
 <style>
-  html,body{margin:0;padding:0;height:100%;background:#150306;overflow:hidden;}
+  html,body{margin:0;padding:0;height:100%;background:#020615;overflow:hidden;}
   canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab;}
   canvas:active{cursor:grabbing;}
-  .frame{position:fixed;inset:14px;border:1px solid rgba(255,140,126,.30);pointer-events:none;}
-  .frame::after{content:"";position:absolute;inset:6px;border:1px solid rgba(255,140,126,.12);}
+  .frame{position:fixed;inset:14px;border:1px solid rgba(120,170,255,.30);pointer-events:none;}
+  .frame::after{content:"";position:absolute;inset:6px;border:1px solid rgba(120,170,255,.12);}
   .hint{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);font:400 11px/1.4 "Noto Serif SC","Songti SC",serif;
-        letter-spacing:.18em;color:rgba(255,200,190,.50);pointer-events:none;white-space:nowrap;}
-  #again{position:fixed;right:26px;bottom:20px;padding:7px 16px;border:1px solid rgba(255,186,176,.40);
-        background:rgba(30,6,10,.58);color:rgba(255,236,228,.90);font:400 12px/1 "Noto Serif SC","Songti SC",serif;
+        letter-spacing:.18em;color:rgba(190,210,255,.50);pointer-events:none;white-space:nowrap;}
+  #again{position:fixed;right:26px;bottom:20px;padding:7px 16px;border:1px solid rgba(140,186,255,.40);
+        background:rgba(6,12,36,.58);color:rgba(228,236,255,.90);font:400 12px/1 "Noto Serif SC","Songti SC",serif;
         letter-spacing:.16em;border-radius:100px;cursor:pointer;opacity:0;transition:opacity .8s ease, background .3s;
         backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);}
-  #again:hover{background:rgba(64,14,20,.80);}
+  #again:hover{background:rgba(14,24,64,.80);}
   #again.show{opacity:1;}
   @media (max-width:640px){ .hint{font-size:10px;bottom:14px;letter-spacing:.12em;} #again{right:50%;transform:translateX(50%);bottom:48px;} }
 </style>
@@ -92,7 +92,7 @@ function makeSprite(rgb){
   g.fillStyle = grd; g.fillRect(0,0,s,s);
   return c;
 }
-var greenRGB = ['26,6,8','58,9,12','102,14,18','152,22,26','204,44,42','255,104,84'];
+var greenRGB = ['6,10,30','10,20,58','18,38,100','28,66,154','54,108,210','100,170,255'];
 var ornRGB = ['255,214,150','255,150,130','255,92,86','204,36,48','255,236,214','255,248,240','255,128,150','255,226,206'];
 var GREEN = greenRGB.map(makeSprite);
 var ORN = ornRGB.map(makeSprite);
@@ -233,17 +233,17 @@ function burst(){
 /* ---------- 背景 ---------- */
 function drawBG(){
   var g = ctx.createLinearGradient(0,0,0,H);
-  g.addColorStop(0,'#150306');
-  g.addColorStop(0.52,'#3a0a10');
-  g.addColorStop(0.88,'#21050a');
-  g.addColorStop(1,'#0a0103');
+  g.addColorStop(0,'#020615');
+  g.addColorStop(0.52,'#0a1638');
+  g.addColorStop(0.88,'#061028');
+  g.addColorStop(1,'#020412');
   ctx.fillStyle = g;
   ctx.fillRect(0,0,W,H);
 
   // 树后冷光
   var halo = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(W,H)*0.62);
-  halo.addColorStop(0,'rgba(160,28,36,0.32)');
-  halo.addColorStop(0.42,'rgba(92,14,24,0.20)');
+  halo.addColorStop(0,'rgba(60,120,220,0.32)');
+  halo.addColorStop(0.42,'rgba(24,56,130,0.20)');
   halo.addColorStop(1,'rgba(0,0,0,0)');
   ctx.fillStyle = halo;
   ctx.fillRect(0,0,W,H);
@@ -270,16 +270,16 @@ function drawGround(){
   ctx.translate(b.x, b.y);
   ctx.scale(1, 0.26);
   var g = ctx.createRadialGradient(0,0,0,0,0,rad);
-  g.addColorStop(0,'rgba(250,104,86,0.34)');
-  g.addColorStop(0.34,'rgba(150,32,38,0.20)');
+  g.addColorStop(0,'rgba(80,140,240,0.34)');
+  g.addColorStop(0.34,'rgba(32,64,150,0.20)');
   g.addColorStop(1,'rgba(0,0,0,0)');
   ctx.fillStyle = g;
   ctx.beginPath(); ctx.arc(0,0,rad,0,6.283); ctx.fill();
   // 雪堆
   ctx.scale(1, 0.5);
   var g2 = ctx.createRadialGradient(0,0,0,0,0,rad*0.62);
-  g2.addColorStop(0,'rgba(255,226,214,0.22)');
-  g2.addColorStop(0.55,'rgba(230,158,148,0.10)');
+  g2.addColorStop(0,'rgba(200,220,255,0.22)');
+  g2.addColorStop(0.55,'rgba(140,170,240,0.10)');
   g2.addColorStop(1,'rgba(0,0,0,0)');
   ctx.fillStyle = g2;
   ctx.beginPath(); ctx.arc(0,0,rad*0.62,0,6.283); ctx.fill();
@@ -501,9 +501,9 @@ function drawStar(){
 
   // 光晕
   var g = ctx.createRadialGradient(q.x,q.y,0,q.x,q.y,R*2.4);
-  g.addColorStop(0,'rgba(255,240,224,'+(0.92*pulse)+')');
-  g.addColorStop(0.22,'rgba(255,150,120,'+(0.44*pulse)+')');
-  g.addColorStop(0.55,'rgba(200,60,50,0.16)');
+  g.addColorStop(0,'rgba(224,236,255,'+(0.92*pulse)+')');
+  g.addColorStop(0.22,'rgba(150,190,255,'+(0.44*pulse)+')');
+  g.addColorStop(0.55,'rgba(60,110,220,0.16)');
   g.addColorStop(1,'rgba(0,0,0,0)');
   ctx.fillStyle = g;
   ctx.fillRect(q.x-R*2.4, q.y-R*2.4, R*4.8, R*4.8);
@@ -514,15 +514,15 @@ function drawStar(){
   ctx.rotate(Math.sin(T*0.4)*0.14);
   var UP = R*1.22, DN = R*0.66, HD = R*1.62, w2 = R*0.13;
   var lg = ctx.createLinearGradient(0,-UP,0,DN);
-  lg.addColorStop(0,'rgba(255,190,175,0)');
-  lg.addColorStop(UP/(UP+DN)*0.92,'rgba(255,240,224,'+(0.50*pulse)+')');
-  lg.addColorStop(1,'rgba(255,190,175,0)');
+  lg.addColorStop(0,'rgba(180,210,255,0)');
+  lg.addColorStop(UP/(UP+DN)*0.92,'rgba(224,236,255,'+(0.50*pulse)+')');
+  lg.addColorStop(1,'rgba(180,210,255,0)');
   ctx.fillStyle = lg;
   ctx.beginPath(); ctx.moveTo(-w2,0); ctx.lineTo(0,-UP); ctx.lineTo(w2,0); ctx.lineTo(0,DN); ctx.closePath(); ctx.fill();
   var lg2 = ctx.createLinearGradient(-HD,0,HD,0);
-  lg2.addColorStop(0,'rgba(255,190,175,0)');
-  lg2.addColorStop(0.5,'rgba(255,246,238,'+(0.36*pulse)+')');
-  lg2.addColorStop(1,'rgba(255,190,175,0)');
+  lg2.addColorStop(0,'rgba(180,210,255,0)');
+  lg2.addColorStop(0.5,'rgba(236,244,255,'+(0.36*pulse)+')');
+  lg2.addColorStop(1,'rgba(180,210,255,0)');
   ctx.fillStyle = lg2;
   ctx.beginPath(); ctx.moveTo(0,-w2); ctx.lineTo(HD,0); ctx.lineTo(0,w2); ctx.lineTo(-HD,0); ctx.closePath(); ctx.fill();
   ctx.restore();
@@ -582,7 +582,7 @@ function drawText(){
   // 顶部小标
   ctx.save();
   ctx.globalAlpha = 0.42 + 0.24*a;
-  ctx.fillStyle = 'rgba(255,240,232,1)';
+  ctx.fillStyle = 'rgba(228,236,255,1)';
   ctx.textAlign = 'center';
   ctx.font = '400 ' + Math.round(clip(W*0.011, 9, 15)) + 'px ' + serif;
   ctx.fillText('M E R R Y   C H R I S T M A S', W*0.5, clip(H*0.075, 40, 90));
@@ -599,44 +599,44 @@ function drawText(){
     var x = W*0.705;
     var lt = H*0.26;
     ctx.globalAlpha = a;
-    ctx.fillStyle = 'rgba(255,198,188,0.78)';
+    ctx.fillStyle = 'rgba(198,220,255,0.78)';
     ctx.font = '500 ' + Math.round(H*0.028) + 'px ' + serif;
-    ctx.fillText('王 宇 欣 ——', x, lt);
+    ctx.fillText('温 紫 薇 ——', x, lt);
 
-    ctx.shadowColor = 'rgba(255,110,90,0.48)';
+    ctx.shadowColor = 'rgba(100,160,255,0.48)';
     ctx.shadowBlur = 26;
-    ctx.fillStyle = '#fff0e8';
+    ctx.fillStyle = '#e8f0ff';
     ctx.font = '600 ' + Math.round(H*0.062) + 'px ' + serif;
     ctx.fillText('圣 诞 快 乐', x, lt + H*0.085);
     ctx.shadowBlur = 0;
 
     // 分隔线
-    ctx.strokeStyle = 'rgba(255,178,160,0.45)';
+    ctx.strokeStyle = 'rgba(178,200,255,0.45)';
     ctx.lineWidth = 1;
     ctx.beginPath(); ctx.moveTo(x, lt + H*0.118); ctx.lineTo(x + W*0.13, lt + H*0.118); ctx.stroke();
 
-    ctx.fillStyle = 'rgba(255,222,210,0.86)';
+    ctx.fillStyle = 'rgba(222,234,255,0.86)';
     ctx.font = '400 ' + Math.round(H*0.027) + 'px ' + serif;
     ctx.fillText('愿 这 个 冬 天 温 柔 待 你', x, lt + H*0.163);
 
-    ctx.fillStyle = 'rgba(240,178,168,0.55)';
+    ctx.fillStyle = 'rgba(178,198,240,0.55)';
     ctx.font = '400 ' + Math.round(H*0.018) + 'px ' + serif;
     ctx.fillText('2 0 2 6   ·   与 光 同 行', x, lt + H*0.205);
   } else {
     var ty = baseY + H*0.085;
     var cxx = W*0.5;
-    ctx.fillStyle = 'rgba(255,198,188,0.72)';
+    ctx.fillStyle = 'rgba(198,220,255,0.72)';
     ctx.font = '500 ' + Math.round(clip(H*0.028,14,26)) + 'px ' + serif;
-    ctx.fillText('王 宇 欣 ——', cxx, ty);
+    ctx.fillText('温 紫 薇 ——', cxx, ty);
 
-    ctx.shadowColor = 'rgba(255,110,90,0.44)';
+    ctx.shadowColor = 'rgba(100,160,255,0.44)';
     ctx.shadowBlur = 20;
-    ctx.fillStyle = '#fff0e8';
+    ctx.fillStyle = '#e8f0ff';
     ctx.font = '600 ' + Math.round(clip(H*0.055,24,44)) + 'px ' + serif;
     ctx.fillText('圣 诞 快 乐', cxx, ty + clip(H*0.072,32,58));
     ctx.shadowBlur = 0;
 
-    ctx.fillStyle = 'rgba(255,222,210,0.82)';
+    ctx.fillStyle = 'rgba(222,234,255,0.82)';
     ctx.font = '400 ' + Math.round(clip(H*0.023,12,19)) + 'px ' + serif;
     ctx.fillText('愿 这 个 冬 天 温 柔 待 你', cxx, ty + clip(H*0.125,58,100));
   }
@@ -814,9 +814,9 @@ function drawAurora(){
     ctx.translate(gx, gy);
     ctx.scale(1.7, 0.46);
     var grd = ctx.createRadialGradient(0,0,0,0,0,H*0.40);
-    grd.addColorStop(0, 'rgba(64,190,166,' + (0.085 - k2*0.015) + ')');
-    grd.addColorStop(0.5, 'rgba(52,142,168,' + (0.045 - k2*0.008) + ')');
-    grd.addColorStop(1, 'rgba(40,90,160,0)');
+    grd.addColorStop(0, 'rgba(70,160,220,' + (0.085 - k2*0.015) + ')');
+    grd.addColorStop(0.5, 'rgba(50,100,180,' + (0.045 - k2*0.008) + ')');
+    grd.addColorStop(1, 'rgba(30,60,140,0)');
     ctx.fillStyle = grd;
     ctx.beginPath(); ctx.arc(0,0,H*0.40,0,6.283); ctx.fill();
     ctx.restore();
@@ -909,15 +909,15 @@ function buildStatic(){
   vc.setTransform(DPR,0,0,DPR,0,0);
 
   var g = bc.createLinearGradient(0,0,0,H);
-  g.addColorStop(0,'#150306');
-  g.addColorStop(0.52,'#3a0a10');
-  g.addColorStop(0.88,'#21050a');
-  g.addColorStop(1,'#0a0103');
+  g.addColorStop(0,'#020615');
+  g.addColorStop(0.52,'#0a1638');
+  g.addColorStop(0.88,'#061028');
+  g.addColorStop(1,'#020412');
   bc.fillStyle = g; bc.fillRect(0,0,W,H);
 
   var halo = bc.createRadialGradient(cx, cy, 0, cx, cy, Math.max(W,H)*0.62);
-  halo.addColorStop(0,'rgba(160,28,36,0.32)');
-  halo.addColorStop(0.42,'rgba(92,14,24,0.20)');
+  halo.addColorStop(0,'rgba(60,120,220,0.32)');
+  halo.addColorStop(0.42,'rgba(24,56,130,0.20)');
   halo.addColorStop(1,'rgba(0,0,0,0)');
   bc.fillStyle = halo; bc.fillRect(0,0,W,H);
 
@@ -929,9 +929,9 @@ function buildStatic(){
     bc.translate(gx, gy);
     bc.scale(1.7, 0.46);
     var ag = bc.createRadialGradient(0,0,0,0,0,H*0.40);
-    ag.addColorStop(0, 'rgba(226,70,70,' + (0.085 - k2*0.015) + ')');
-    ag.addColorStop(0.5, 'rgba(184,40,52,' + (0.045 - k2*0.008) + ')');
-    ag.addColorStop(1, 'rgba(120,16,28,0)');
+    ag.addColorStop(0, 'rgba(70,130,220,' + (0.085 - k2*0.015) + ')');
+    ag.addColorStop(0.5, 'rgba(40,80,170,' + (0.045 - k2*0.008) + ')');
+    ag.addColorStop(1, 'rgba(20,30,100,0)');
     bc.fillStyle = ag;
     bc.beginPath(); bc.arc(0,0,H*0.40,0,6.283); bc.fill();
     bc.restore();
@@ -941,8 +941,8 @@ function buildStatic(){
   // 暗角
   var vg = vc.createRadialGradient(W*0.5, H*0.46, Math.min(W,H)*0.22, W*0.5, H*0.5, Math.max(W,H)*0.82);
   vg.addColorStop(0,'rgba(0,0,0,0)');
-  vg.addColorStop(0.62,'rgba(14,2,4,0.16)');
-  vg.addColorStop(1,'rgba(12,2,3,0.62)');
+  vg.addColorStop(0.62,'rgba(4,8,24,0.16)');
+  vg.addColorStop(1,'rgba(2,4,16,0.62)');
   vc.fillStyle = vg; vc.fillRect(0,0,W,H);
 }
 
